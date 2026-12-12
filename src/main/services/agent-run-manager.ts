@@ -1,8 +1,9 @@
-import { spawn, type ChildProcess } from 'child_process';
+import type { ChildProcess } from 'child_process';
 import { createWriteStream, promises as fs, type WriteStream } from 'fs';
 import { randomUUID } from 'crypto';
 import { join } from 'path';
 import treeKill from 'tree-kill';
+import { safeSpawn } from './safe-spawn';
 import type { AgentActivity, AgentProfile, AgentProvider, AgentRun, AgentSubagent, AgentTokenUsage, LogLine } from '../../shared/types';
 import { IpcChannels } from '../../shared/ipc-channels';
 import type { LibraryStore } from './library-store';
@@ -19,10 +20,9 @@ export type AgentEmitFn = (channel: string, payload: unknown) => void;
 export interface AgentSpawnOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
-  shell?: boolean;
 }
 
-export type SpawnFn = (command: string, options: AgentSpawnOptions) => ChildProcess;
+export type SpawnFn = (file: string, args: string[], options: AgentSpawnOptions) => ChildProcess;
 export type KillFn = (pid: number, signal: string) => void;
 
 interface RunHooks {
@@ -42,20 +42,76 @@ interface RunEntry {
   outputPending: string;
 }
 
-/** Monta a linha de comando do agente: command + args + prompt citado como último argumento. */
-export function buildAgentCommand(profile: AgentProfile, prompt?: string, provider: AgentProvider = 'generic'): string {
-  const parts = [profile.command, ...profile.args];
+/**
+ * Divide o comando do perfil (texto livre) em argv, respeitando aspas simples e duplas.
+ * Evita qualquer interpretação de shell: espaços e aspas são apenas separadores de argumento.
+ */
+export function splitCommandLine(command: string): string[] {
+  const tokens: string[] = [];
+  let current = '';
+  let quote: '"' | "'" | null = null;
+  let started = false;
+  for (let i = 0; i < command.length; i += 1) {
+    const char = command[i];
+    if (quote != null) {
+      if (char === quote) {
+        quote = null;
+      } else if (char === '\\' && quote === '"' && (command[i + 1] === '"' || command[i + 1] === '\\')) {
+        current += command[i + 1];
+        i += 1;
+      } else {
+        current += char;
+      }
+      started = true;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      started = true;
+    } else if (/\s/.test(char)) {
+      if (started || current !== '') {
+        tokens.push(current);
+        current = '';
+        started = false;
+      }
+    } else {
+      current += char;
+      started = true;
+    }
+  }
+  if (quote != null) throw new Error('Comando do perfil tem aspas sem fechar');
+  if (started || current !== '') tokens.push(current);
+  return tokens;
+}
+
+/**
+ * argv do agente: comando + args + prompt como um único argumento.
+ * O prompt nunca é interpolado numa string de shell.
+ */
+export function buildAgentArgs(profile: AgentProfile, prompt?: string, provider: AgentProvider = 'generic'): string[] {
+  const parts = splitCommandLine(profile.command);
+  if (parts.length === 0) throw new Error('Comando do perfil está vazio');
+  parts.push(...profile.args);
   if (provider === 'opencode') {
     const formatArg = parts.findIndex((part) => part === '--format');
     const inlineFormatArg = parts.findIndex((part) => part.startsWith('--format='));
-    if (formatArg >= 0) parts[formatArg + 1] = 'json';
-    else if (inlineFormatArg >= 0) parts[inlineFormatArg] = '--format=json';
+    if (formatArg >= 0) {
+      if (formatArg + 1 < parts.length) parts[formatArg + 1] = 'json';
+      else parts.push('json');
+    } else if (inlineFormatArg >= 0) parts[inlineFormatArg] = '--format=json';
     else parts.push('--format', 'json');
   }
-  if (prompt != null && prompt.trim() !== '') {
-    parts.push(`"${prompt.replace(/"/g, '\\"')}"`);
-  }
-  return parts.join(' ');
+  if (prompt != null && prompt.trim() !== '') parts.push(prompt);
+  return parts;
+}
+
+function quoteForDisplay(arg: string): string {
+  return /[\s"'\\]/.test(arg) ? `"${arg.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : arg;
+}
+
+/** Representação legível do comando (só exibição/log; nunca usada para executar). */
+export function buildAgentCommand(profile: AgentProfile, prompt?: string, provider: AgentProvider = 'generic'): string {
+  return buildAgentArgs(profile, prompt, provider).map(quoteForDisplay).join(' ');
 }
 
 function resolveProvider(profile: AgentProfile): AgentProvider {
@@ -93,7 +149,7 @@ export class AgentRunManager {
     private readonly runStore: AgentRunStore,
     private readonly logsRoot: string,
     private readonly emit: AgentEmitFn,
-    private readonly spawnFn: SpawnFn = spawn,
+    private readonly spawnFn: SpawnFn = safeSpawn,
     private readonly killFn: KillFn = (pid, signal) => treeKill(pid, signal),
   ) {}
 
@@ -129,6 +185,7 @@ export class AgentRunManager {
     if (repo.localPath == null || repo.localPath === '') throw new Error('Repositório sem pasta local');
 
     const provider = resolveProvider(profile);
+    const argv = buildAgentArgs(profile, prompt, provider);
     const command = buildAgentCommand(profile, prompt, provider);
     const run: AgentRun = {
       id: randomUUID(),
@@ -172,10 +229,9 @@ export class AgentRunManager {
 
     let proc: ChildProcess;
     try {
-      proc = this.spawnFn(command, {
+      proc = this.spawnFn(argv[0], argv.slice(1), {
         cwd: repo.localPath,
-        env: environment,
-        shell: true
+        env: environment
       });
     } catch (error) {
       await monitor?.close().catch(() => undefined);
@@ -208,7 +264,12 @@ export class AgentRunManager {
 
     proc.stdout?.on('data', (data: Buffer) => { hooks.onOut?.(data); });
     proc.stderr?.on('data', (data: Buffer) => { hooks.onErr?.(data); });
-    proc.on('error', (err: Error) => this.pushLine(entry, { stream: 'err', text: provider === 'generic' ? err.message : `Não foi possível iniciar ${provider === 'claude-code' ? 'Claude Code' : 'OpenCode'}.` }));
+    proc.on('error', (err: Error) => this.pushLine(entry, {
+      stream: 'err',
+      text: provider === 'generic'
+        ? `Não foi possível iniciar "${argv[0]}": ${err.message}`
+        : `Não foi possível iniciar ${provider === 'claude-code' ? 'Claude Code' : 'OpenCode'}.`
+    }));
     proc.on('exit', (code: number | null, signal: string | null) => { hooks.onExit?.(code, signal); });
 
     this.pushLine(entry, { stream: 'sys', text: provider === 'generic' ? `> ${command}` : `Iniciando monitoramento local: ${provider === 'claude-code' ? 'Claude Code' : 'OpenCode'}` });
