@@ -33,6 +33,15 @@ describe('AgentRunStore', () => {
     expect(store.list()).toEqual([]);
   });
 
+  it('aceita gravações concorrentes sem disputar o arquivo temporário', async () => {
+    const store = new AgentRunStore(join(dir, 'concorrente'));
+    await store.load();
+    const runs = Array.from({ length: 8 }, (_, i) => makeRun(`r${i + 1}`, 'done'));
+    await expect(Promise.all(runs.map((run) => store.upsert(run)))).resolves.toBeDefined();
+    const reloaded = new AgentRunStore(join(dir, 'concorrente'));
+    expect((await reloaded.load()).map((run) => run.id).sort()).toEqual(runs.map((run) => run.id).sort());
+  });
+
   it('persiste upsert e recarrega entre instâncias', async () => {
     const store = new AgentRunStore(join(dir, 'b'));
     await store.load();
