@@ -45,7 +45,16 @@ export class AgentRunStore {
     await this.save();
   }
 
-  private async save(): Promise<void> {
+  /** Gravações em fila: dois `save` concorrentes disputavam o mesmo `.tmp` (ENOENT no rename). */
+  private saveQueue: Promise<void> = Promise.resolve();
+
+  private save(): Promise<void> {
+    const next = this.saveQueue.catch(() => undefined).then(() => this.writeFile());
+    this.saveQueue = next;
+    return next;
+  }
+
+  private async writeFile(): Promise<void> {
     const tmp = join(this.baseDir, `${RUNS_FILE}.tmp`);
     const target = join(this.baseDir, RUNS_FILE);
     await fs.mkdir(this.baseDir, { recursive: true });
