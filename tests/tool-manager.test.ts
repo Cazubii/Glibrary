@@ -4,7 +4,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LibraryStore } from '../src/main/services/library-store';
-import { ToolManager } from '../src/main/services/tool-manager';
+import { ToolManager, buildToolInstallArgs, buildToolInstallCommand } from '../src/main/services/tool-manager';
 
 interface FakeHooks {
   onExit?: (code: number | null, signal: string | null) => void;
@@ -17,14 +17,15 @@ interface SpawnCall {
   command: string;
   args?: string[];
   cwd?: string;
+  shell?: boolean;
   hooks: FakeHooks;
 }
 
 function fakeSpawnFactory(openCodeExitCode = 0) {
   const calls: SpawnCall[] = [];
-  const spawn = (command: string, options: { args?: string[]; cwd?: string }): ChildProcess => {
+  const spawn = (command: string, options: { args?: string[]; cwd?: string; shell?: boolean }): ChildProcess => {
     const hooks: FakeHooks = {};
-    calls.push({ command, args: options.args, cwd: options.cwd, hooks });
+    calls.push({ command, args: options.args, cwd: options.cwd, shell: options.shell, hooks });
     return {
       pid: 4242,
       stdout: { on: (_event: string, callback: (data: Buffer) => void) => { hooks.onOut = callback; } },
@@ -45,6 +46,14 @@ function fakeSpawnFactory(openCodeExitCode = 0) {
 }
 
 const wait = (ms = 30): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe('buildToolInstallArgs', () => {
+  it('mantém o prompt como um único argumento, sem shell', () => {
+    const prompt = 'Install evil$(touch /tmp/x) from https://github.com/a/b';
+    expect(buildToolInstallArgs(prompt)).toEqual(['run', prompt]);
+    expect(buildToolInstallCommand(prompt)).toContain(JSON.stringify(prompt));
+  });
+});
 
 describe('ToolManager', () => {
   const dirs: string[] = [];
@@ -93,7 +102,10 @@ describe('ToolManager', () => {
   it('captures output in memory and the run log file', async () => {
     const { manager, fake } = await makeManager();
     const run = await manager.install('builtin-omniroute');
-    const installCall = fake.calls.find(({ command }) => command.startsWith('opencode run '));
+    const installCall = fake.calls.find(({ command }) => command === 'opencode');
+    expect(installCall?.args?.[0]).toBe('run');
+    expect(installCall?.args?.[1]).toContain('Install OmniRoute');
+    expect(installCall?.shell).toBeUndefined();
     installCall?.hooks.onOut?.(Buffer.from('instalando omni\n'));
     expect(manager.getLogs(run.id).some(({ text }) => text === 'instalando omni')).toBe(true);
     await wait();
@@ -104,7 +116,7 @@ describe('ToolManager', () => {
     const { manager, fake, emitted } = await makeManager();
     const run = await manager.install('builtin-omniroute');
     expect(manager.isBusy('builtin-omniroute')).toBe(true);
-    fake.calls.find(({ command }) => command.startsWith('opencode run '))?.hooks.onExit?.(0, null);
+    fake.calls.find(({ command }) => command === 'opencode')?.hooks.onExit?.(0, null);
     await wait();
     expect(emitted.some(({ payload }) => (payload as { id?: string; status?: string }).id === run.id && (payload as { status?: string }).status === 'done')).toBe(true);
     expect(manager.isBusy('builtin-omniroute')).toBe(false);
@@ -113,7 +125,7 @@ describe('ToolManager', () => {
   it('marks a non-zero exit as error', async () => {
     const { manager, fake, emitted } = await makeManager();
     const run = await manager.install('builtin-omniroute');
-    fake.calls.find(({ command }) => command.startsWith('opencode run '))?.hooks.onExit?.(1, null);
+    fake.calls.find(({ command }) => command === 'opencode')?.hooks.onExit?.(1, null);
     await wait();
     expect(emitted.some(({ payload }) => (payload as { id?: string; status?: string }).id === run.id && (payload as { status?: string }).status === 'error')).toBe(true);
   });
