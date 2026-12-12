@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { IpcChannels } from '../shared/ipc-channels';
+import { isAllowedInvokeChannel } from '../shared/ipc-allowlist';
 import type { GlibraryApi } from '../shared/types';
 
 const terminalSendChannels = new Set<string>([
@@ -8,8 +9,10 @@ const terminalSendChannels = new Set<string>([
 ]);
 
 const api: GlibraryApi = {
-  invoke: (channel: string, ...args: unknown[]): Promise<unknown> =>
-    ipcRenderer.invoke(channel, ...args),
+  invoke: (channel: string, ...args: unknown[]): Promise<unknown> => {
+    if (!isAllowedInvokeChannel(channel)) throw new Error(`Canal IPC de invocação não permitido: ${channel}`);
+    return ipcRenderer.invoke(channel, ...args);
+  },
   send: (channel: string, ...args: unknown[]): void => {
     if (!terminalSendChannels.has(channel)) throw new Error(`Canal IPC de envio não permitido: ${channel}`);
     ipcRenderer.send(channel, ...args);

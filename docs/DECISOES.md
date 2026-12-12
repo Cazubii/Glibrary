@@ -404,3 +404,14 @@ GitHub conectada, gráficos e os repositórios registrados, acima do uso da bibl
 - Projetos sincronizados derivam do `useLibraryStore` (mesmos dados do detalhe do
   repositório), sem canal extra, para não divergir após favoritar.
 - Gráficos em SVG/CSS puro, reaproveitando `charts.tsx`; nenhuma dependência nova.
+
+## Isolamento da janela e do IPC (2026-12-12)
+
+Decisão: a janela só navega para o próprio app e o preload só repassa canais conhecidos (achado A2).
+
+- `installSecurityGuards(appUrl)` registra `web-contents-created` antes da primeira janela: `will-navigate`
+  é cancelado fora do app, `setWindowOpenHandler` nega janelas e só abre http/https no navegador externo,
+  e `will-attach-webview` é bloqueado.
+- `session.defaultSession` nega pedidos e checagens de permissão por padrão.
+- `invoke` do preload usa a allowlist de `IpcChannels` (`isAllowedInvokeChannel`), como o `send` já fazia.
+- A política de URL fica em `src/shared/app-url.ts`, sem Electron, para ser testada direto.
