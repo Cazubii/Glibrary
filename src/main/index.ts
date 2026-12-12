@@ -1,5 +1,7 @@
-import { app, BrowserWindow, shell } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { join } from 'path';
+import { pathToFileURL } from 'url';
+import { installSecurityGuards } from './security';
 import { LibraryStore } from './services/library-store';
 import { GitService } from './services/git-service';
 import { AgentRunStore } from './services/agent-run-store';
@@ -18,6 +20,9 @@ import { ToolsChecker } from './services/tools-checker';
 import { DevWorkspaceManager } from './services/dev-workspace';
 import { registerDevWorkspaceIpc } from './ipc/dev-workspace.ipc';
 
+const rendererUrl = process.env.ELECTRON_RENDERER_URL;
+const appUrl = rendererUrl ?? pathToFileURL(join(__dirname, '../renderer/index.html')).toString();
+
 function createWindow(): void {
   const win = new BrowserWindow({
     width: 1280, height: 800, minWidth: 960, minHeight: 600,
@@ -27,15 +32,12 @@ function createWindow(): void {
       contextIsolation: true, nodeIntegration: false, sandbox: true
     }
   });
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith('https://') || url.startsWith('http://')) void shell.openExternal(url);
-    return { action: 'deny' };
-  });
-  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL);
+  if (rendererUrl) void win.loadURL(rendererUrl);
   else void win.loadFile(join(__dirname, '../renderer/index.html'));
 }
 
 void app.whenReady().then(async () => {
+  installSecurityGuards(appUrl);
   const store = new LibraryStore(app.getPath('userData'), join(app.getPath('home'), 'Glibrary'));
   await store.load();
   const runStore = new AgentRunStore(app.getPath('userData'));
