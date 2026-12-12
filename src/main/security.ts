@@ -1,5 +1,5 @@
 import { app, session, shell, type WebContents } from 'electron';
-import { isAppUrl, isSafeExternalUrl } from '../shared/app-url';
+import { isAllowedPermission, isAppUrl, isSafeExternalUrl } from '../shared/app-url';
 
 /** Fecha navegação, janelas novas, webviews e permissões para qualquer WebContents do app. */
 export function hardenWebContents(contents: WebContents, appUrl: string): void {
@@ -21,8 +21,13 @@ export function installSecurityGuards(appUrl: string): void {
 
   const applySessionPermissions = (): void => {
     const ses = session.defaultSession;
-    ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
-    ses.setPermissionCheckHandler(() => false);
+    // Nega tudo por padrão; só o botão copiar (clipboard-sanitized-write) da própria janela passa.
+    ses.setPermissionRequestHandler((contents, permission, callback, details) => {
+      callback(isAllowedPermission(permission, details.requestingUrl ?? contents.getURL(), appUrl));
+    });
+    ses.setPermissionCheckHandler((contents, permission, _requestingOrigin, details) =>
+      isAllowedPermission(permission, details.requestingUrl ?? contents?.getURL() ?? '', appUrl)
+    );
   };
   if (app.isReady()) applySessionPermissions();
   else void app.whenReady().then(applySessionPermissions);

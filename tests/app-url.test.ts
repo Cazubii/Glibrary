@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isAppUrl, isSafeExternalUrl } from '../src/shared/app-url';
+import { isAllowedPermission, isAppUrl, isSafeExternalUrl } from '../src/shared/app-url';
 
 describe('isAppUrl', () => {
   const devUrl = 'http://localhost:5173/';
@@ -40,5 +40,20 @@ describe('isSafeExternalUrl', () => {
     expect(isSafeExternalUrl('javascript:alert(1)')).toBe(false);
     expect(isSafeExternalUrl('data:text/html,<h1>x</h1>')).toBe(false);
     expect(isSafeExternalUrl('nao-e-url')).toBe(false);
+  });
+});
+
+describe('isAllowedPermission', () => {
+  const appUrl = 'file:///opt/Glibrary/resources/app.asar/out/renderer/index.html';
+
+  it('permite copiar para a área de transferência só na página do app', () => {
+    expect(isAllowedPermission('clipboard-sanitized-write', appUrl, appUrl)).toBe(true);
+    expect(isAllowedPermission('clipboard-sanitized-write', 'https://example.com/', appUrl)).toBe(false);
+  });
+
+  it('nega qualquer outra permissão, mesmo para o app', () => {
+    for (const permission of ['clipboard-read', 'media', 'geolocation', 'notifications', 'openExternal']) {
+      expect(isAllowedPermission(permission, appUrl, appUrl)).toBe(false);
+    }
   });
 });

@@ -27,3 +27,11 @@ export function isSafeExternalUrl(raw: string): boolean {
   const url = parse(raw);
   return url != null && (url.protocol === 'http:' || url.protocol === 'https:');
 }
+
+/** Permissões que o próprio app pode usar; todo o resto é negado. */
+const APP_PERMISSIONS = new Set(['clipboard-sanitized-write']);
+
+/** Verdadeiro só para permissões da allowlist pedidas por uma página do próprio app. */
+export function isAllowedPermission(permission: string, requestingUrl: string, appUrl: string): boolean {
+  return APP_PERMISSIONS.has(permission) && isAppUrl(requestingUrl, appUrl);
+}
