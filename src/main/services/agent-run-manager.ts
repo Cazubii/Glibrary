@@ -1,8 +1,9 @@
-import { spawn, type ChildProcess } from 'child_process';
+import type { ChildProcess } from 'child_process';
 import { createWriteStream, promises as fs, type WriteStream } from 'fs';
 import { randomUUID } from 'crypto';
 import { join } from 'path';
 import treeKill from 'tree-kill';
+import { safeSpawn } from './safe-spawn';
 import type { AgentActivity, AgentProfile, AgentProvider, AgentRun, AgentSubagent, AgentTokenUsage, LogLine } from '../../shared/types';
 import { IpcChannels } from '../../shared/ipc-channels';
 import type { LibraryStore } from './library-store';
@@ -148,7 +149,7 @@ export class AgentRunManager {
     private readonly runStore: AgentRunStore,
     private readonly logsRoot: string,
     private readonly emit: AgentEmitFn,
-    private readonly spawnFn: SpawnFn = spawn,
+    private readonly spawnFn: SpawnFn = safeSpawn,
     private readonly killFn: KillFn = (pid, signal) => treeKill(pid, signal),
   ) {}
 
