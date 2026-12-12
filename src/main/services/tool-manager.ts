@@ -61,8 +61,14 @@ export function buildToolPrompt(tool: ToolEntry, targetDir: string): string {
   return `Install ${tool.name} from ${tool.gitUrl}. Clone the repository into the directory ${targetDir}, then run npm install from that directory. Do not modify any other folders.`;
 }
 
+/** argv da instalação via OpenCode: o prompt vai como um único argumento, sem shell. */
+export function buildToolInstallArgs(prompt: string): string[] {
+  return ['run', prompt];
+}
+
+/** Representação legível (só exibição/log); a execução usa `buildToolInstallArgs`. */
 export function buildToolInstallCommand(prompt: string): string {
-  return `opencode run "${prompt.replace(/"/g, '\\"')}"`;
+  return `opencode run ${JSON.stringify(prompt)}`;
 }
 
 export function buildHabblaudInstallScript(gitUrl: string, toolsRoot: string, targetDir: string): string {
@@ -243,7 +249,7 @@ export class ToolManager {
           cwd: this.toolsRoot,
           windowsHide: true
         })
-        : this.spawnFn(command, { cwd: this.toolsRoot, shell: true, windowsHide: true });
+        : this.spawnFn('opencode', { args: buildToolInstallArgs(prompt), cwd: this.toolsRoot, windowsHide: true });
       const entry: RunEntry = {
         proc,
         run,

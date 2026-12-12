@@ -404,3 +404,13 @@ GitHub conectada, gráficos e os repositórios registrados, acima do uso da bibl
 - Projetos sincronizados derivam do `useLibraryStore` (mesmos dados do detalhe do
   repositório), sem canal extra, para não divergir após favoritar.
 - Gráficos em SVG/CSS puro, reaproveitando `charts.tsx`; nenhuma dependência nova.
+
+## Instalação de ferramenta via OpenCode sem shell (2026-12-12)
+
+Decisão: a instalação de ferramentas externas também passa argv, nunca string de shell (achado A3).
+
+- `buildToolInstallArgs(prompt)` devolve `['run', prompt]`; o `ToolManager` chama
+  `spawn('opencode', { args, windowsHide: true })` sem `shell`.
+- O prompt inclui o nome da ferramenta (texto livre do renderer) e o repositório; antes ele era
+  interpolado em `opencode run "…"` com `shell: true`, permitindo `$(…)`/crases no nome.
+- `buildToolInstallCommand` fica só para exibição/log.
