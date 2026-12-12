@@ -404,3 +404,16 @@ GitHub conectada, gráficos e os repositórios registrados, acima do uso da bibl
 - Projetos sincronizados derivam do `useLibraryStore` (mesmos dados do detalhe do
   repositório), sem canal extra, para não divergir após favoritar.
 - Gráficos em SVG/CSS puro, reaproveitando `charts.tsx`; nenhuma dependência nova.
+
+## Prompt de agente sem shell (2026-12-12)
+
+Decisão: o prompt de uma execução de agente nunca passa por uma string de shell.
+
+- `buildAgentArgs` devolve argv (`comando` dividido por `splitCommandLine` + `args` + prompt
+  como um único argumento); o `spawn` usa `shell: false`.
+- O prompt vem do renderer e pode vir de texto colado de terceiros; com `shell: true`, `$(…)`,
+  crases e `;` executavam comandos com os privilégios do usuário (achado A1 da auditoria).
+- `buildAgentCommand` fica só para exibição/log, com aspa apenas visual — nunca é executada.
+- Aspas no `command` do perfil são interpretadas pelo tokenizador, não pelo shell. Comandos que
+  dependem de operadores (`&&`, `|`) ou de shims `.cmd` no Windows deixam de funcionar como antes;
+  nesse caso o próprio `spawn` falha e o erro aparece no log da execução.

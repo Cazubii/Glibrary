@@ -1,9 +1,10 @@
 import type { ChildProcess } from 'child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { randomUUID } from 'crypto';
 import { afterAll, describe, expect, it } from 'vitest';
-import { AgentRunManager, buildAgentCommand } from '../src/main/services/agent-run-manager';
+import { AgentRunManager, buildAgentArgs, buildAgentCommand, splitCommandLine } from '../src/main/services/agent-run-manager';
 import { AgentRunStore } from '../src/main/services/agent-run-store';
 import { LibraryStore } from '../src/main/services/library-store';
 import type { AgentProfile } from '../src/shared/types';
@@ -16,10 +17,10 @@ interface FakeHooks {
 }
 
 function fakeSpawnFactory() {
-  const calls: Array<{ command: string; cwd?: string }> = [];
+  const calls: Array<{ file: string; args: string[]; cwd?: string; shell?: boolean }> = [];
   const spawned: FakeHooks[] = [];
-  const spawn = (command: string, options: { cwd?: string }): ChildProcess => {
-    calls.push({ command, cwd: options.cwd });
+  const spawn = (file: string, args: string[], options: { cwd?: string; shell?: boolean }): ChildProcess => {
+    calls.push({ file, args, cwd: options.cwd, shell: options.shell });
     const hooks: FakeHooks = {};
     spawned.push(hooks);
     return {
@@ -39,10 +40,31 @@ function fakeSpawnFactory() {
 const wait = (ms = 30): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('buildAgentCommand', () => {
-  it('junta command + args e cita o prompt', () => {
+  it('junta command + args e cita o prompt só para exibição', () => {
     const profile: AgentProfile = { id: 'p', name: 'n', repoId: 'r', command: 'claude', args: ['--model', 'sonnet'], createdAt: '' };
     expect(buildAgentCommand(profile)).toBe('claude --model sonnet');
     expect(buildAgentCommand(profile, 'faça "x"')).toBe('claude --model sonnet "faça \\"x\\""');
+  });
+});
+
+describe('buildAgentArgs', () => {
+  const profile: AgentProfile = { id: 'p', name: 'n', repoId: 'r', command: 'claude', args: ['--model', 'sonnet'], createdAt: '' };
+
+  it('devolve argv e mantém o prompt como um único argumento', () => {
+    expect(buildAgentArgs(profile)).toEqual(['claude', '--model', 'sonnet']);
+    const prompt = 'oi$(touch /tmp/glibrary-nao-deve-existir) fim';
+    expect(buildAgentArgs(profile, prompt)).toEqual(['claude', '--model', 'sonnet', prompt]);
+  });
+
+  it('divide comando com espaços e aspas sem passar por shell', () => {
+    expect(splitCommandLine('npx -y claude')).toEqual(['npx', '-y', 'claude']);
+    expect(splitCommandLine('"/opt/My Tools/cli" --flag "a b"')).toEqual(['/opt/My Tools/cli', '--flag', 'a b']);
+    expect(splitCommandLine("cli --msg 'a b'")).toEqual(['cli', '--msg', 'a b']);
+  });
+
+  it('adiciona --format json no provedor opencode sem quebrar o argv', () => {
+    const opencode: AgentProfile = { ...profile, command: 'opencode', args: ['run'] };
+    expect(buildAgentArgs(opencode, 'oi', 'opencode')).toEqual(['opencode', 'run', '--format', 'json', 'oi']);
   });
 });
 
@@ -92,11 +114,43 @@ describe('AgentRunManager', () => {
     const run = await manager.start(profile.id);
     expect(run.status).toBe('running');
     expect(fake.calls[0]?.cwd).toBe(dir);
+    expect(fake.calls[0]?.file).toBe('claude');
+    expect(fake.calls[0]?.args).toEqual([]);
+    expect(fake.calls[0]?.shell).toBeUndefined();
     const saved = runStore.list().find((r) => r.id === run.id);
     expect(saved?.status).toBe('running');
     await wait();
     const logText = readFileSync(run.logFile, 'utf-8');
     expect(logText).toContain('claude');
+  });
+
+  it('prompt com $(...) não executa nada (A1)', async () => {
+    const dir = freshDir();
+    const marker = join(dir, `inj-${randomUUID()}`);
+    const store = new LibraryStore(dir, dir);
+    await store.load();
+    await store.addRepo({
+      id: 'repo1', name: 'demo', localPath: dir, status: 'installed',
+      tags: [], favorite: false, addedAt: new Date().toISOString()
+    });
+    const profile = await store.addAgentProfile({
+      name: 'Node', repoId: 'repo1',
+      command: `"${process.execPath}"`,
+      args: ['-e', 'process.stdout.write(process.argv[1])'],
+      monitorProvider: 'generic'
+    });
+    const runStore = new AgentRunStore(join(dir, 'runs'));
+    await runStore.load();
+    const manager = new AgentRunManager(store, runStore, join(dir, 'logs'), () => undefined);
+    const prompt = `oi$(touch ${marker}) fim`;
+    const run = await manager.start(profile.id, prompt);
+
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && manager.listRuns().find((r) => r.id === run.id)?.status === 'running') await wait(25);
+
+    expect(existsSync(marker)).toBe(false);
+    expect(manager.listRuns().find((r) => r.id === run.id)?.status).toBe('done');
+    expect(readFileSync(run.logFile, 'utf-8')).toContain(prompt);
   });
 
   it('saída vai para buffer e arquivo', async () => {
